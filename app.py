@@ -3,12 +3,15 @@ Flask application entry point for V.S.B. Engineering College, Karur
 Student Result Management System.
 """
 
+import hashlib
 import os
+import random
 from datetime import datetime, timezone
 from flask import Flask, flash, redirect, render_template, request, session, url_for
 from werkzeug.security import check_password_hash
 from config import Config
 from db import close_db, get_db, init_db, seed_sample_data
+from results import calculate_exam_summary
 from auth import (
     authenticate_user,
     check_session_timeout,
@@ -42,6 +45,41 @@ def create_app(test_config=None):
     @app.route("/")
     def index():
         return render_template("index.html")
+
+    @app.route("/demo")
+    def demo():
+        """
+        Public, password-free demo result viewer.
+        Generates deterministic sample marks from any entered ID without DB writes,
+        PDF downloads, or SMS/WhatsApp notifications.
+        """
+        demo_id = request.args.get("id", "").strip()
+        summary = None
+
+        if demo_id:
+            seed_hex = hashlib.sha256(demo_id.upper().encode("utf-8")).hexdigest()
+            rng = random.Random(int(seed_hex[:16], 16))
+            demo_subjects = [
+                ("CS3501", "Database Management Systems"),
+                ("CS3502", "Operating Systems"),
+                ("CS3503", "Computer Networks"),
+                ("CS3504", "Software Engineering"),
+                ("CS3505", "Web Technologies"),
+            ]
+            mark_rows = [
+                {
+                    "code": code,
+                    "subject_name": name,
+                    "max_marks": 100,
+                    "pass_marks": 45,
+                    "is_absent": 0,
+                    "marks_obtained": rng.randint(28, 98),
+                }
+                for code, name in demo_subjects
+            ]
+            summary = calculate_exam_summary(mark_rows)
+
+        return render_template("demo.html", demo_id=demo_id, summary=summary)
 
     @app.route("/login", methods=["GET", "POST"])
     def login():
