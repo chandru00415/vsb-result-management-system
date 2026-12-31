@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Enter Marks - {{ assignment.code }}{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+    <div>
+        <a href="{{ url_for('staff.dashboard') }}" class="text-decoration-none small">&larr; Back to Staff Portal</a>
+        <h1 class="h4 fw-bold mb-0 mt-1">{{ assignment.code }} &mdash; {{ assignment.subject_name }}</h1>
+        <div class="text-muted small">
+            Class: <strong>{{ assignment.department }} - Year {{ assignment.year }} ({{ assignment.section }})</strong> |
+            Exam: <strong>{{ exam.name }} ({{ exam.academic_year }})</strong> |
+            Max: {{ assignment.max_marks }}, Pass: {{ assignment.pass_marks }}
+        </div>
+    </div>
+</div>
+
+<div class="alert alert-info small">
+    <i class="bi bi-info-circle me-1"></i>
+    Upload the revised first page of each answer sheet (<strong>JPG/PNG, max 2 MB</strong>) before submitting for Principal approval.
+    For absent students, check <strong>AB</strong> (no mark or answer sheet required).
+</div>
+
+<div class="card border-0 shadow-sm">
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+            <thead class="table-light">
+                <tr>
+                    <th>Register No</th>
+                    <th>Student Name</th>
+                    <th style="width: 70px;">AB</th>
+                    <th style="width: 110px;">Marks (0-{{ assignment.max_marks }})</th>
+                    <th>Answer Sheet (JPG/PNG &le; 2 MB)</th>
+                    <th>Status</th>
+                    <th class="text-end">Save / Submit</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for r in rows %}
+                {% set locked = r.status in ('approved', 'published') %}
+                <tr>
+                    <td class="fw-semibold">{{ r.register_no }}</td>
+                    <td>
+                        {{ r.student_name }}
+                        {% if r.status == 'rejected' and r.reject_reason %}
+                        <div class="text-danger mt-1">
+                            <i class="bi bi-exclamation-triangle me-1"></i>Rejected: {{ r.reject_reason }}
+                        </div>
+                        {% endif %}
+                    </td>
+                    <td colspan="5">
+                        <form method="POST"
+                              action="{{ url_for('staff.enter_marks', exam_id=exam.id, subject_id=request.view_args.subject_id, class_id=request.view_args.class_id) }}"
+                              enctype="multipart/form-data"
+                              class="row g-2 align-items-center">
+                            <input type="hidden" name="student_id" value="{{ r.student_id }}">
+
+                            <div class="col-auto" style="width: 65px;">
+                                <div class="form-check">
+                                    <input class="form-check-input" type="checkbox" name="is_absent" value="1"
+                                           {% if r.is_absent %}checked{% endif %} {% if locked %}disabled{% endif %}>
+                                    <label class="form-check-label">AB</label>
+                                </div>
+                            </div>
+
+                            <div class="col-auto" style="width: 105px;">
+                                <input type="number" name="marks_obtained"
+                                       class="form-control form-control-sm"
+                                       min="0" max="{{ assignment.max_marks }}"
+                                       value="{{ '' if r.is_absent or r.marks_obtained is none else r.marks_obtained }}"
+                                       placeholder="0-{{ assignment.max_marks }}"
+                                       {% if locked %}disabled{% endif %}>
+                            </div>
+
+                            <div class="col">
+                                {% if not locked %}
+                                <input type="file" name="answer_sheet" accept=".jpg,.jpeg,.png" class="form-control form-control-sm">
+                                {% endif %}
+                                {% if r.answer_sheet_file and r.mark_id %}
+                                <a href="{{ url_for('staff.view_answer_sheet', mark_id=r.mark_id) }}"
+                                   target="_blank" class="small text-decoration-none">
+                                    <i class="bi bi-file-earmark-image me-1"></i>View Uploaded Sheet
+                                </a>
+                                {% endif %}
+                            </div>
+
+                            <div class="col-auto">
+                                {% if r.status == 'published' %}
+                                    <span class="badge bg-success">Published</span>
+                                {% elif r.status == 'approved' %}
+                                    <span class="badge bg-primary">Approved</span>
+                                {% elif r.status == 'submitted' %}
+                                    <span class="badge bg-info text-dark">Submitted</span>
+                                {% elif r.status == 'rejected' %}
+                                    <span class="badge bg-danger">Rejected</span>
+                                {% elif r.status == 'draft' %}
+                                    <span class="badge bg-warning text-dark">Draft</span>
+                                {% else %}
+                                    <span class="badge bg-secondary">Not Entered</span>
+                                {% endif %}
+                            </div>
+
+                            <div class="col-auto text-end">
+                                {% if not locked %}
+                                <button type="submit" name="action_type" value="draft" class="btn btn-outline-secondary btn-sm">
+                                    Save Draft
+                                </button>
+                                <button type="submit" name="action_type" value="submit" class="btn btn-primary btn-sm">
+                                    Submit
+                                </button>
+                                {% else %}
+                                <span class="text-muted">Locked</span>
+                                {% endif %}
+                            </div>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Student Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+    <div>
+        <span class="badge bg-primary-subtle text-primary mb-1">STUDENT PORTAL</span>
+        <h1 class="h4 fw-bold mb-0">{{ student.name }}</h1>
+        <div class="text-muted small">
+            Register No: <strong>{{ student.register_no }}</strong> |
+            {{ student.department }} - Year {{ student.year }} ({{ student.section }}) |
+            DOB: {{ student.dob }}
+        </div>
+    </div>
+    {% if selected_exam and summary %}
+    <a href="{{ url_for('student.download_pdf', exam_id=selected_exam.id) }}" class="btn btn-primary btn-sm">
+        <i class="bi bi-file-earmark-pdf me-1"></i> Download PDF Marksheet
+    </a>
+    {% endif %}
+</div>
+
+{% if exams %}
+    <div class="card border-0 shadow-sm mb-4">
+        <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <form method="GET" action="{{ url_for('student.dashboard') }}" class="d-flex align-items-center gap-2">
+                <label class="form-label mb-0 small fw-semibold">Examination:</label>
+                <select name="exam_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                    {% for ex in exams %}
+                    <option value="{{ ex.id }}" {% if selected_exam and ex.id == selected_exam.id %}selected{% endif %}>
+                        {{ ex.name }} (Sem {{ ex.semester }} &mdash; {{ ex.academic_year }})
+                    </option>
+                    {% endfor %}
+                </select>
+            </form>
+            <div class="small text-muted">
+                Pass Mark: <strong>45 / 100</strong> | Below 45 or Absent: <strong>U / AB</strong>
+            </div>
+        </div>
+    </div>
+
+    {% if summary %}
+    <div class="row g-3 mb-4">
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="text-muted small">Total Marks</div>
+                <div class="h4 fw-bold mb-0">{{ summary.total_obtained }} / {{ summary.total_max }}</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="text-muted small">Percentage</div>
+                <div class="h4 fw-bold text-primary mb-0">{{ summary.percentage }}%</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="text-muted small">Overall Grade</div>
+                <div class="h4 fw-bold mb-0">{{ summary.overall_grade }}</div>
+            </div>
+        </div>
+        <div class="col-6 col-md-3">
+            <div class="card border-0 shadow-sm p-3">
+                <div class="text-muted small">Overall Result</div>
+                <div class="h4 fw-bold {{ 'text-success' if summary.overall_result == 'PASS' else 'text-danger' }} mb-0">
+                    {{ summary.overall_result }}
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="card border-0 shadow-sm">
+        <div class="card-header bg-white fw-semibold">
+            Published Marks &mdash; {{ selected_exam.name }} ({{ selected_exam.academic_year }})
+        </div>
+        <div class="table-responsive">
+            <table class="table table-hover align-middle mb-0 small">
+                <thead class="table-light">
+                    <tr>
+                        <th>Code</th>
+                        <th>Subject Name</th>
+                        <th class="text-center">Max</th>
+                        <th class="text-center">Pass</th>
+                        <th class="text-center">Marks</th>
+                        <th class="text-center">Grade</th>
+                        <th class="text-center">Result</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for sub in summary.subjects %}
+                    <tr>
+                        <td class="fw-semibold">{{ sub.code }}</td>
+                        <td>{{ sub.subject_name }}</td>
+                        <td class="text-center">{{ sub.max_marks }}</td>
+                        <td class="text-center">{{ sub.pass_marks }}</td>
+                        <td class="text-center fw-semibold">{{ sub.display_marks }}</td>
+                        <td class="text-center fw-semibold">{{ sub.grade }}</td>
+                        <td class="text-center">
+                            {% if sub.subject_result == 'PASS' %}
+                                <span class="badge bg-success">PASS</span>
+                            {% elif sub.subject_result == 'AB' %}
+                                <span class="badge bg-secondary">AB</span>
+                            {% else %}
+                                <span class="badge bg-danger">U</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+    {% endif %}
+{% else %}
+    <div class="card border-0 shadow-sm p-4 text-center">
+        <div class="fs-2 text-muted mb-2"><i class="bi bi-hourglass-split"></i></div>
+        <h2 class="h5 fw-semibold">No Published Results Yet</h2>
+        <p class="text-muted small mb-0">
+            Your examination results have not been published by the Principal yet. Please check back later.
+        </p>
+    </div>
+{% endif %}
+{% endblock %}

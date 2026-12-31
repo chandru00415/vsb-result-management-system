@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+{% block title %}Audit & Notification Logs{% endblock %}
+
+{% block content %}
+<div class="mb-3">
+    <a href="{{ url_for('principal.dashboard') }}" class="text-decoration-none small">&larr; Back to Principal Portal</a>
+    <h1 class="h4 fw-bold mt-1 mb-0">Mark Audit Trail &amp; Parent Notifications</h1>
+</div>
+
+<div class="card border-0 shadow-sm mb-4">
+    <div class="card-header bg-white fw-semibold">Immutable Mark Audit Log</div>
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0 small">
+            <thead class="table-light">
+                <tr>
+                    <th>Time</th>
+                    <th>Student</th>
+                    <th>Subject</th>
+                    <th>Action</th>
+                    <th>Marks (Old &rarr; New)</th>
+                    <th>Status (Old &rarr; New)</th>
+                    <th>Actor</th>
+                    <th>Remarks</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for a in audits %}
+                <tr>
+                    <td class="text-muted">{{ a.changed_at }}</td>
+                    <td class="fw-semibold">{{ a.register_no }}</td>
+                    <td>{{ a.subject_code }}</td>
+                    <td><span class="badge bg-secondary-subtle text-dark">{{ a.action|upper }}</span></td>
+                    <td>{{ a.old_marks if a.old_marks is not none else '—' }} &rarr; {{ a.new_marks if a.new_marks is not none else 'AB' }}</td>
+                    <td>{{ a.old_status or '—' }} &rarr; {{ a.new_status }}</td>
+                    <td>{{ a.actor_username }} ({{ a.actor_name }})</td>
+                    <td>{{ a.remarks or '—' }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="8" class="text-center text-muted py-3">No audit entries yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<div class="card border-0 shadow-sm">
+    <div class="card-header bg-white fw-semibold">Parent SMS &amp; WhatsApp Notification Log</div>
+    <div class="table-responsive">
+        <table class="table table-sm table-hover align-middle mb-0 small">
+            <thead class="table-light">
+                <tr>
+                    <th>Time</th>
+                    <th>Student</th>
+                    <th>Channel</th>
+                    <th>Recipient</th>
+                    <th>Mode / Status</th>
+                    <th>Message</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for n in notifications %}
+                <tr>
+                    <td class="text-muted">{{ n.created_at }}</td>
+                    <td class="fw-semibold">{{ n.register_no }} ({{ n.student_name }})</td>
+                    <td><span class="badge bg-info-subtle text-dark">{{ n.channel|upper }}</span></td>
+                    <td>{{ n.recipient }}</td>
+                    <td><span class="badge bg-secondary">{{ n.mode }}</span> {{ n.status }}</td>
+                    <td>{{ n.message }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="text-center text-muted py-3">No notifications logged yet.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

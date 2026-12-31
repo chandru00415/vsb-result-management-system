@@ -1,0 +1,159 @@
+{% extends "base.html" %}
+{% block title %}Principal Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+    <div>
+        <span class="badge bg-warning text-dark mb-1">PRINCIPAL PORTAL</span>
+        <h1 class="h4 fw-bold mb-0">Result Approval &amp; Publication</h1>
+    </div>
+    <div class="d-flex flex-wrap gap-2">
+        <a href="{{ url_for('principal.staff_activity') }}" class="btn btn-outline-dark btn-sm">
+            <i class="bi bi-clock-history me-1"></i> Private Staff Activity
+        </a>
+        <a href="{{ url_for('principal.audit_logs') }}" class="btn btn-outline-primary btn-sm">
+            <i class="bi bi-journal-text me-1"></i> Audit &amp; Notification Logs
+        </a>
+    </div>
+</div>
+
+<!-- Exam Selector & Bulk Actions -->
+<div class="card border-0 shadow-sm mb-4">
+    <div class="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+        <form method="GET" action="{{ url_for('principal.dashboard') }}" class="d-flex align-items-center gap-2">
+            <label class="form-label mb-0 small fw-semibold">Exam:</label>
+            <select name="exam_id" class="form-select form-select-sm" onchange="this.form.submit()">
+                {% for ex in exams %}
+                <option value="{{ ex.id }}" {% if ex.id == selected_exam_id %}selected{% endif %}>
+                    {{ ex.name }} (Sem {{ ex.semester }} &mdash; {{ ex.academic_year }})
+                </option>
+                {% endfor %}
+            </select>
+        </form>
+
+        {% if selected_exam_id %}
+        <div class="d-flex flex-wrap gap-2">
+            <form method="POST" action="{{ url_for('principal.approve_all', exam_id=selected_exam_id) }}">
+                <button type="submit" class="btn btn-primary btn-sm" {% if counts.submitted == 0 %}disabled{% endif %}>
+                    <i class="bi bi-check2-all me-1"></i> Approve All Submitted ({{ counts.submitted }})
+                </button>
+            </form>
+            <form method="POST" action="{{ url_for('principal.publish_results', exam_id=selected_exam_id) }}">
+                <button type="submit" class="btn btn-success btn-sm" {% if counts.approved == 0 %}disabled{% endif %}>
+                    <i class="bi bi-megaphone me-1"></i> Publish Approved &amp; Notify Parents ({{ counts.approved }})
+                </button>
+            </form>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Status Counts -->
+<div class="row g-3 mb-4">
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm p-3">
+            <div class="text-muted small">Pending Approval</div>
+            <div class="h4 fw-bold text-info mb-0">{{ counts.submitted }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm p-3">
+            <div class="text-muted small">Approved (Ready)</div>
+            <div class="h4 fw-bold text-primary mb-0">{{ counts.approved }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm p-3">
+            <div class="text-muted small">Published</div>
+            <div class="h4 fw-bold text-success mb-0">{{ counts.published }}</div>
+        </div>
+    </div>
+    <div class="col-6 col-md-3">
+        <div class="card border-0 shadow-sm p-3">
+            <div class="text-muted small">Rejected</div>
+            <div class="h4 fw-bold text-danger mb-0">{{ counts.rejected }}</div>
+        </div>
+    </div>
+</div>
+
+<!-- Marks Review Table -->
+<div class="card border-0 shadow-sm">
+    <div class="card-header bg-white fw-semibold">Submitted &amp; Processed Marks</div>
+    <div class="table-responsive">
+        <table class="table table-hover align-middle mb-0 small">
+            <thead class="table-light">
+                <tr>
+                    <th>Student</th>
+                    <th>Subject</th>
+                    <th>Marks</th>
+                    <th>Answer Sheet</th>
+                    <th>Entered By</th>
+                    <th>Status</th>
+                    <th class="text-end">Action</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for m in marks %}
+                <tr>
+                    <td>
+                        <div class="fw-semibold">{{ m.register_no }}</div>
+                        <div class="text-muted">{{ m.student_name }} ({{ m.department }} Yr {{ m.year }})</div>
+                    </td>
+                    <td>{{ m.subject_code }} &mdash; {{ m.subject_name }}</td>
+                    <td class="fw-semibold">
+                        {% if m.is_absent %}
+                            <span class="badge bg-secondary">AB</span>
+                        {% elif m.marks_obtained < m.pass_marks %}
+                            <span class="text-danger">{{ m.marks_obtained }} (U)</span>
+                        {% else %}
+                            {{ m.marks_obtained }}
+                        {% endif %}
+                    </td>
+                    <td>
+                        {% if m.answer_sheet_file %}
+                            <a href="{{ url_for('staff.view_answer_sheet', mark_id=m.id) }}" target="_blank" class="text-decoration-none">
+                                <i class="bi bi-image me-1"></i>View Sheet
+                            </a>
+                        {% else %}
+                            <span class="text-muted">&mdash;</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ m.staff_id }} ({{ m.staff_name }})</td>
+                    <td>
+                        {% if m.status == 'published' %}
+                            <span class="badge bg-success">Published</span>
+                        {% elif m.status == 'approved' %}
+                            <span class="badge bg-primary">Approved</span>
+                        {% elif m.status == 'submitted' %}
+                            <span class="badge bg-info text-dark">Submitted</span>
+                        {% elif m.status == 'rejected' %}
+                            <span class="badge bg-danger">Rejected</span>
+                            <div class="text-danger small">{{ m.reject_reason }}</div>
+                        {% else %}
+                            <span class="badge bg-warning text-dark">Draft</span>
+                        {% endif %}
+                    </td>
+                    <td class="text-end">
+                        {% if m.status == 'submitted' %}
+                            <form method="POST" action="{{ url_for('principal.approve_mark', mark_id=m.id) }}" class="d-inline">
+                                <button type="submit" class="btn btn-success btn-sm">Approve</button>
+                            </form>
+                        {% endif %}
+                        {% if m.status in ('submitted', 'approved') %}
+                            <form method="POST" action="{{ url_for('principal.reject_mark', mark_id=m.id) }}" class="d-inline-flex gap-1 mt-1">
+                                <input type="text" name="reject_reason" class="form-control form-control-sm" style="width: 130px;" placeholder="Reject reason" required>
+                                <button type="submit" class="btn btn-outline-danger btn-sm">Reject</button>
+                            </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="7" class="text-center text-muted py-4">No marks entered for this exam yet.</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+{% endblock %}

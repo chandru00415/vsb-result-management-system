@@ -1,0 +1,396 @@
+"""
+SQLite database initialization, schema triggers, and fake sample data seeder
+for V.S.B. Engineering College, Karur - Student Result Management System.
+"""
+
+import sqlite3
+from flask import current_app, g
+from werkzeug.security import generate_password_hash
+
+
+SCHEMA_SQL = """
+PRAGMA foreign_keys = ON;
+
+-- 1. Unified authentication & security table (soft-deactivated via is_active)
+CREATE TABLE IF NOT EXISTS users (
+    id                   INTEGER PRIMARY KEY AUTOINCREMENT,
+    username             TEXT UNIQUE NOT NULL,  -- register_no (student), staff_id (staff), or username
+    role                 TEXT NOT NULL CHECK (role IN ('admin', 'staff', 'principal', 'student')),
+    name                 TEXT NOT NULL,
+    email                TEXT UNIQUE NOT NULL,
+    password_hash        TEXT NOT NULL,
+    must_change_password INTEGER NOT NULL DEFAULT 1,
+    failed_attempts      INTEGER NOT NULL DEFAULT 0,
+    is_locked            INTEGER NOT NULL DEFAULT 0,
+    is_active            INTEGER NOT NULL DEFAULT 1,
+    created_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 2. Classes (department, year, section)
+CREATE TABLE IF NOT EXISTS classes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    department TEXT NOT NULL,
+    year       INTEGER NOT NULL CHECK (year BETWEEN 1 AND 4),
+    section    TEXT NOT NULL DEFAULT 'A',
+    is_active  INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (department, year, section)
+);
+
+-- 3. Student profiles (email lives only in users; username must match register_no)
+CREATE TABLE IF NOT EXISTS students (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id         INTEGER UNIQUE NOT NULL,
+    class_id        INTEGER NOT NULL,
+    register_no     TEXT UNIQUE NOT NULL,
+    dob             TEXT NOT NULL,              -- YYYY-MM-DD
+    parent_whatsapp TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE RESTRICT,
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE RESTRICT
+);
+
+-- 4. Subjects (soft-deactivated via is_active; max_marks=100, pass_marks=45)
+CREATE TABLE IF NOT EXISTS subjects (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    code       TEXT UNIQUE NOT NULL,
+    name       TEXT NOT NULL,
+    max_marks  INTEGER NOT NULL DEFAULT 100 CHECK (max_marks > 0),
+    pass_marks INTEGER NOT NULL DEFAULT 45 CHECK (pass_marks >= 0),
+    semester   INTEGER NOT NULL DEFAULT 5,
+    is_active  INTEGER NOT NULL DEFAULT 1
+);
+
+-- 5. Staff assignments unique on (staff, subject, class)
+CREATE TABLE IF NOT EXISTS staff_subjects (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    staff_user_id INTEGER NOT NULL,
+    subject_id    INTEGER NOT NULL,
+    class_id      INTEGER NOT NULL,
+    UNIQUE (staff_user_id, subject_id, class_id),
+    FOREIGN KEY (staff_user_id) REFERENCES users(id) ON DELETE RESTRICT,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE RESTRICT,
+    FOREIGN KEY (class_id) REFERENCES classes(id) ON DELETE RESTRICT
+);
+
+-- 6. Exams table
+CREATE TABLE IF NOT EXISTS exams (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    name          TEXT NOT NULL,
+    exam_type     TEXT NOT NULL DEFAULT 'Semester'
+                  CHECK (exam_type IN ('Internal 1', 'Internal 2', 'Semester', 'Arrear')),
+    semester      INTEGER NOT NULL,
+    academic_year TEXT NOT NULL,
+    is_active     INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (name, semester, academic_year)
+);
+
+-- 7. Marks table (ON DELETE RESTRICT, supports is_absent, status workflow & reject_reason)
+CREATE TABLE IF NOT EXISTS marks (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id        INTEGER NOT NULL,
+    subject_id        INTEGER NOT NULL,
+    exam_id           INTEGER NOT NULL,
+    is_absent         INTEGER NOT NULL DEFAULT 0 CHECK (is_absent IN (0, 1)),
+    marks_obtained    INTEGER CHECK (marks_obtained >= 0),
+    answer_sheet_file TEXT,                   -- Stored in private_uploads/
+    status            TEXT NOT NULL DEFAULT 'draft'
+                      CHECK (status IN ('draft', 'submitted', 'approved', 'rejected', 'published')),
+    reject_reason     TEXT,
+    entered_by        INTEGER NOT NULL,
+    entered_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (student_id, subject_id, exam_id),
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE RESTRICT,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE RESTRICT,
+    FOREIGN KEY (exam_id) REFERENCES exams(id) ON DELETE RESTRICT,
+    FOREIGN KEY (entered_by) REFERENCES users(id) ON DELETE RESTRICT
+);
+
+-- 8. Immutable audit log (ON DELETE RESTRICT; logs create, update, submit, approve, reject, publish)
+CREATE TABLE IF NOT EXISTS mark_audit_logs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    mark_id    INTEGER NOT NULL,
+    student_id INTEGER NOT NULL,
+    subject_id INTEGER NOT NULL,
+    exam_id    INTEGER NOT NULL,
+    old_marks  INTEGER,
+    new_marks  INTEGER,
+    old_status TEXT,
+    new_status TEXT NOT NULL,
+    remarks    TEXT,
+    changed_by INTEGER NOT NULL,
+    action     TEXT NOT NULL CHECK (action IN ('create', 'update', 'submit', 'approve', 'reject', 'publish')),
+    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (mark_id) REFERENCES marks(id) ON DELETE RESTRICT,
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE RESTRICT,
+    FOREIGN KEY (subject_id) REFERENCES subjects(id) ON DELETE RESTRICT,
+    FOREIGN KEY (exam_id) REFERENCES exams(id) ON DELETE RESTRICT,
+    FOREIGN KEY (changed_by) REFERENCES users(id) ON DELETE RESTRICT
+);
+
+-- 9. Staff login, logout, and mark-entry time logs (Principal's private page)
+CREATE TABLE IF NOT EXISTS staff_activity_logs (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    staff_user_id INTEGER NOT NULL,
+    event_type    TEXT NOT NULL CHECK (event_type IN ('login', 'logout', 'mark_entry')),
+    details       TEXT,
+    timestamp     TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (staff_user_id) REFERENCES users(id) ON DELETE RESTRICT
+);
+
+-- 10. Parent SMS & WhatsApp notification logs
+CREATE TABLE IF NOT EXISTS notification_logs (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    student_id INTEGER NOT NULL,
+    exam_id    INTEGER NOT NULL,
+    channel    TEXT NOT NULL CHECK (channel IN ('sms', 'whatsapp')),
+    recipient  TEXT NOT NULL,
+    message    TEXT NOT NULL,
+    mode       TEXT NOT NULL DEFAULT 'demo' CHECK (mode IN ('demo', 'live')),
+    status     TEXT NOT NULL DEFAULT 'logged',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (student_id) REFERENCES students(id) ON DELETE RESTRICT,
+    FOREIGN KEY (exam_id) REFERENCES exams(id) ON DELETE RESTRICT
+);
+
+-- Trigger: Enforce marks <= max_marks and answer sheet requirement when not absent (INSERT)
+CREATE TRIGGER IF NOT EXISTS validate_marks_insert
+BEFORE INSERT ON marks
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'Marks are required when student is not absent')
+    WHERE NEW.is_absent = 0 AND NEW.marks_obtained IS NULL;
+
+    SELECT RAISE(ABORT, 'Marks cannot exceed subject max_marks')
+    WHERE NEW.is_absent = 0
+      AND NEW.marks_obtained > (SELECT max_marks FROM subjects WHERE id = NEW.subject_id);
+
+    SELECT RAISE(ABORT, 'Answer sheet photo is required before submission')
+    WHERE NEW.is_absent = 0
+      AND NEW.status IN ('submitted', 'approved', 'published')
+      AND (NEW.answer_sheet_file IS NULL OR TRIM(NEW.answer_sheet_file) = '');
+END;
+
+-- Trigger: Enforce marks <= max_marks and answer sheet requirement when not absent (UPDATE)
+CREATE TRIGGER IF NOT EXISTS validate_marks_update
+BEFORE UPDATE ON marks
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'Marks are required when student is not absent')
+    WHERE NEW.is_absent = 0 AND NEW.marks_obtained IS NULL;
+
+    SELECT RAISE(ABORT, 'Marks cannot exceed subject max_marks')
+    WHERE NEW.is_absent = 0
+      AND NEW.marks_obtained > (SELECT max_marks FROM subjects WHERE id = NEW.subject_id);
+
+    SELECT RAISE(ABORT, 'Answer sheet photo is required before submission')
+    WHERE NEW.is_absent = 0
+      AND NEW.status IN ('submitted', 'approved', 'published')
+      AND (NEW.answer_sheet_file IS NULL OR TRIM(NEW.answer_sheet_file) = '');
+END;
+
+-- Trigger: Ensure student's users.username always matches students.register_no
+CREATE TRIGGER IF NOT EXISTS validate_student_username_insert
+BEFORE INSERT ON students
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'Student username must match register_no and have role student')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM users
+        WHERE id = NEW.user_id
+          AND username = NEW.register_no
+          AND role = 'student'
+    );
+END;
+
+CREATE TRIGGER IF NOT EXISTS validate_student_username_update
+BEFORE UPDATE OF user_id, register_no ON students
+FOR EACH ROW
+BEGIN
+    SELECT RAISE(ABORT, 'Student username must match register_no and have role student')
+    WHERE NOT EXISTS (
+        SELECT 1 FROM users
+        WHERE id = NEW.user_id
+          AND username = NEW.register_no
+          AND role = 'student'
+    );
+END;
+
+-- Triggers: Make mark_audit_logs strictly immutable (block UPDATE and DELETE)
+CREATE TRIGGER IF NOT EXISTS block_audit_update
+BEFORE UPDATE ON mark_audit_logs
+BEGIN
+    SELECT RAISE(ABORT, 'Audit logs are immutable and cannot be updated');
+END;
+
+CREATE TRIGGER IF NOT EXISTS block_audit_delete
+BEFORE DELETE ON mark_audit_logs
+BEGIN
+    SELECT RAISE(ABORT, 'Audit logs are immutable and cannot be deleted');
+END;
+"""
+
+
+def get_connection(db_path):
+    """Open a SQLite connection with foreign keys enabled and Row factory."""
+    conn = sqlite3.connect(db_path)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON;")
+    return conn
+
+
+def get_db():
+    """Get or create a per-request SQLite connection stored on Flask's g."""
+    if "db" not in g:
+        g.db = get_connection(current_app.config["DATABASE_PATH"])
+    return g.db
+
+
+def close_db(e=None):
+    """Close the per-request SQLite connection at the end of a request."""
+    db = g.pop("db", None)
+    if db is not None:
+        db.close()
+
+
+def init_db(db_path):
+    """Create all tables and triggers if they do not exist."""
+    conn = get_connection(db_path)
+    try:
+        conn.executescript(SCHEMA_SQL)
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def seed_sample_data(db_path):
+    """
+    Populate fake sample data for V.S.B. Engineering College, Karur.
+    Safe to call multiple times: skips seeding if users already exist.
+    """
+    conn = get_connection(db_path)
+    try:
+        existing_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        if existing_users > 0:
+            return
+
+        # 1. Seed Classes (3rd Year across VSB departments, plus sample 2nd/4th year CSE)
+        departments = [
+            "CSE", "IT", "ECE", "AI&ML", "AI&DS", "CCE",
+            "Civil", "Chemical", "Mechanical", "Biotech", "Biomedical",
+        ]
+        for dept in departments:
+            conn.execute(
+                "INSERT INTO classes (department, year, section) VALUES (?, ?, ?)",
+                (dept, 3, "A"),
+            )
+
+        cse_class_id = conn.execute(
+            "SELECT id FROM classes WHERE department = 'CSE' AND year = 3 AND section = 'A'"
+        ).fetchone()["id"]
+
+        # 2. Seed Admin & Principal (must_change_password=0 for immediate demo access)
+        conn.execute(
+            """
+            INSERT INTO users (username, role, name, email, password_hash, must_change_password)
+            VALUES (?, 'admin', ?, ?, ?, 0)
+            """,
+            ("admin01", "Exam Cell Admin", "admin@vsbec-demo.edu.in", generate_password_hash("Admin1234")),
+        )
+        conn.execute(
+            """
+            INSERT INTO users (username, role, name, email, password_hash, must_change_password)
+            VALUES (?, 'principal', ?, ?, ?, 0)
+            """,
+            ("principal01", "Dr. R. Subramanian (Principal)", "principal@vsbec-demo.edu.in", generate_password_hash("Principal1234")),
+        )
+
+        # 3. Seed 2 Fake Staff Members
+        staff_data = [
+            ("STF101", "Prof. K. Kavitha", "kavitha.cse@vsbec-demo.edu.in", "Staff1011"),
+            ("STF102", "Prof. M. Senthil", "senthil.cse@vsbec-demo.edu.in", "Staff1022"),
+        ]
+        staff_ids = {}
+        for staff_id, name, email, pwd in staff_data:
+            cur = conn.execute(
+                """
+                INSERT INTO users (username, role, name, email, password_hash, must_change_password)
+                VALUES (?, 'staff', ?, ?, ?, 1)
+                """,
+                (staff_id, name, email, generate_password_hash(pwd)),
+            )
+            staff_ids[staff_id] = cur.lastrowid
+
+        # 4. Seed 5 Third-Year CSE Subjects (Max 100, Pass 45)
+        subjects_data = [
+            ("CS3501", "Database Management Systems", 100, 45, 5),
+            ("CS3502", "Operating Systems", 100, 45, 5),
+            ("CS3503", "Computer Networks", 100, 45, 5),
+            ("CS3504", "Software Engineering", 100, 45, 5),
+            ("CS3505", "Web Technologies", 100, 45, 5),
+        ]
+        subject_ids = {}
+        for code, name, max_m, pass_m, sem in subjects_data:
+            cur = conn.execute(
+                """
+                INSERT INTO subjects (code, name, max_marks, pass_marks, semester)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (code, name, max_m, pass_m, sem),
+            )
+            subject_ids[code] = cur.lastrowid
+
+        # 5. Assign Staff to Subjects for CSE 3rd Year A
+        assignments = [
+            ("STF101", "CS3501"),
+            ("STF101", "CS3502"),
+            ("STF101", "CS3503"),
+            ("STF102", "CS3504"),
+            ("STF102", "CS3505"),
+        ]
+        for staff_code, sub_code in assignments:
+            conn.execute(
+                """
+                INSERT INTO staff_subjects (staff_user_id, subject_id, class_id)
+                VALUES (?, ?, ?)
+                """,
+                (staff_ids[staff_code], subject_ids[sub_code], cse_class_id),
+            )
+
+        # 6. Seed 1 Active Semester Exam
+        conn.execute(
+            """
+            INSERT INTO exams (name, exam_type, semester, academic_year)
+            VALUES (?, 'Semester', 5, '2026-2027')
+            """,
+            ("Nov/Dec Semester Examination",),
+        )
+
+        # 7. Seed 6 Fake Students in CSE 3rd Year A
+        students_data = [
+            ("922524104001", "Aarav Kumar", "aarav.922524104001@vsbec-demo.edu.in", "2005-04-12", "+919000000001"),
+            ("922524104002", "Divya Dharshini", "divya.922524104002@vsbec-demo.edu.in", "2005-07-19", "+919000000002"),
+            ("922524104003", "Karthik Raja", "karthik.922524104003@vsbec-demo.edu.in", "2005-02-25", "+919000000003"),
+            ("922524104004", "Meenakshi S", "meenakshi.922524104004@vsbec-demo.edu.in", "2005-09-08", "+919000000004"),
+            ("922524104005", "Pranav N", "pranav.922524104005@vsbec-demo.edu.in", "2005-11-30", "+919000000005"),
+            ("922524104006", "Sneha Priya", "sneha.922524104006@vsbec-demo.edu.in", "2005-06-14", "+919000000006"),
+        ]
+        for reg_no, name, email, dob, whatsapp in students_data:
+            cur = conn.execute(
+                """
+                INSERT INTO users (username, role, name, email, password_hash, must_change_password)
+                VALUES (?, 'student', ?, ?, ?, 1)
+                """,
+                (reg_no, name, email, generate_password_hash("Temp2026")),
+            )
+            user_id = cur.lastrowid
+            conn.execute(
+                """
+                INSERT INTO students (user_id, class_id, register_no, dob, parent_whatsapp)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (user_id, cse_class_id, reg_no, dob, whatsapp),
+            )
+
+        conn.commit()
+    finally:
+        conn.close()

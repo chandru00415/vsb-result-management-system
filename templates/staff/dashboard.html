@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Staff Portal{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center mb-4 gap-2">
+    <div>
+        <span class="badge bg-success-subtle text-success mb-1">STAFF PORTAL</span>
+        <h1 class="h4 fw-bold mb-0">Assigned Subjects &amp; Mark Entry</h1>
+        <div class="text-muted small">{{ session.get('name') }} ({{ session.get('username') }})</div>
+    </div>
+</div>
+
+<div class="row g-4">
+    <div class="col-lg-8">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white fw-semibold">Your Assigned Subjects</div>
+            <div class="card-body">
+                {% if assignments and exams %}
+                    <div class="list-group list-group-flush">
+                        {% for a in assignments %}
+                        <div class="list-group-item px-0 py-3">
+                            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2">
+                                <div>
+                                    <div class="fw-semibold">{{ a.code }} &mdash; {{ a.subject_name }}</div>
+                                    <div class="text-muted small">
+                                        Class: {{ a.department }} - Year {{ a.year }} ({{ a.section }}) |
+                                        Semester {{ a.semester }} | Max: {{ a.max_marks }}, Pass: {{ a.pass_marks }}
+                                    </div>
+                                </div>
+                                <div class="d-flex flex-wrap gap-2">
+                                    {% for ex in exams %}
+                                    <a href="{{ url_for('staff.enter_marks', exam_id=ex.id, subject_id=a.subject_id, class_id=a.class_id) }}"
+                                       class="btn btn-outline-primary btn-sm">
+                                        <i class="bi bi-pencil-square me-1"></i> {{ ex.name }} ({{ ex.academic_year }})
+                                    </a>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <p class="text-muted mb-0">No subjects or active exams are currently assigned to you. Contact the Admin.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <div class="col-lg-4">
+        <div class="card border-0 shadow-sm">
+            <div class="card-header bg-white fw-semibold">Recent Activity</div>
+            <div class="list-group list-group-flush small">
+                {% for act in recent_activity %}
+                <div class="list-group-item">
+                    <div class="d-flex justify-content-between">
+                        <span class="badge bg-secondary-subtle text-dark">{{ act.event_type|upper }}</span>
+                        <span class="text-muted">{{ act.timestamp }}</span>
+                    </div>
+                    {% if act.details %}
+                    <div class="mt-1 text-muted">{{ act.details }}</div>
+                    {% endif %}
+                </div>
+                {% else %}
+                <div class="list-group-item text-muted">No recent activity recorded.</div>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

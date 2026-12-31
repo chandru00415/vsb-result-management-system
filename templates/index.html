@@ -1,0 +1,83 @@
+{% extends "base.html" %}
+{% block title %}Home{% endblock %}
+
+{% block content %}
+<div class="bg-white border rounded-3 p-4 p-md-5 mb-4 shadow-sm">
+    <div class="row align-items-center g-4">
+        <div class="col-md-8">
+            <span class="badge bg-primary-subtle text-primary mb-2">Examination &amp; Result Portal</span>
+            <h1 class="h3 fw-bold text-dark mb-2">{{ config.COLLEGE_NAME }}</h1>
+            <p class="text-muted mb-0">
+                {{ config.COLLEGE_SUBTITLE }}. Secure role-based portal for mark entry, verification,
+                publication, and official PDF marksheet downloads.
+            </p>
+        </div>
+        <div class="col-md-4 text-md-end">
+            <div class="small text-muted">Academic Year: <strong>2026-2027</strong></div>
+            <div class="small text-muted">Pass Mark: <strong>{{ config.DEFAULT_PASS_MARKS }} / {{ config.DEFAULT_MAX_MARKS }}</strong></div>
+        </div>
+    </div>
+</div>
+
+<div class="row g-3">
+    <div class="col-sm-6 col-lg-3">
+        <div class="card card-portal h-100 p-3">
+            <div class="card-body d-flex flex-column">
+                <div class="fs-3 text-primary mb-2"><i class="bi bi-mortarboard"></i></div>
+                <h2 class="h5 fw-semibold">Student Portal</h2>
+                <p class="text-muted small flex-grow-1">
+                    Log in with Register No, Email, DOB, and Password to view published results and download your PDF marksheet.
+                </p>
+                <a href="{{ url_for('login', role='student') }}" class="btn btn-outline-primary btn-sm align-self-start">
+                    Student Sign In &rarr;
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-sm-6 col-lg-3">
+        <div class="card card-portal h-100 p-3">
+            <div class="card-body d-flex flex-column">
+                <div class="fs-3 text-success mb-2"><i class="bi bi-pencil-square"></i></div>
+                <h2 class="h5 fw-semibold">Staff Portal</h2>
+                <p class="text-muted small flex-grow-1">
+                    Enter marks for assigned subjects and upload revised first-page answer sheet photos for verification.
+                </p>
+                <a href="{{ url_for('login', role='staff') }}" class="btn btn-outline-success btn-sm align-self-start">
+                    Staff Sign In &rarr;
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-sm-6 col-lg-3">
+        <div class="card card-portal h-100 p-3">
+            <div class="card-body d-flex flex-column">
+                <div class="fs-3 text-warning mb-2"><i class="bi bi-shield-check"></i></div>
+                <h2 class="h5 fw-semibold">Principal Portal</h2>
+                <p class="text-muted small flex-grow-1">
+                    Approve and publish semester results, review mark audit trails, and monitor staff activity logs.
+                </p>
+                <a href="{{ url_for('login', role='principal') }}" class="btn btn-outline-warning text-dark btn-sm align-self-start">
+                    Principal Sign In &rarr;
+                </a>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-sm-6 col-lg-3">
+        <div class="card card-portal h-100 p-3">
+            <div class="card-body d-flex flex-column">
+                <div class="fs-3 text-danger mb-2"><i class="bi bi-gear"></i></div>
+                <h2 class="h5 fw-semibold">Admin Portal</h2>
+                <p class="text-muted small flex-grow-1">
+                    Manage student &amp; staff accounts, bulk CSV uploads, subject assignments, and password resets.
+                </p>
+                <a href="{{ url_for('login', role='admin') }}" class="btn btn-outline-danger btn-sm align-self-start">
+                    Admin Sign In &rarr;
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
