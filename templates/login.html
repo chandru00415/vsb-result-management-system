@@ -72,6 +72,30 @@
                 </div>
             </div>
         </div>
+
+        <!-- Sample Demo Credentials Box -->
+        <div class="card border-0 shadow-sm mt-3">
+            <div class="card-body p-3 small">
+                <div class="fw-semibold text-dark mb-2">
+                    <i class="bi bi-info-circle text-primary me-1"></i> Sample Demo Logins
+                </div>
+                {% if role == 'student' %}
+                    <div><strong>Register No:</strong> <code>922524104001</code></div>
+                    <div><strong>Email:</strong> <code>aarav.922524104001@vsbec-demo.edu.in</code></div>
+                    <div><strong>DOB:</strong> <code>2005-04-12</code> &nbsp;|&nbsp; <strong>Password:</strong> <code>Temp2026</code></div>
+                {% elif role == 'staff' %}
+                    <div><strong>Staff ID:</strong> <code>STF101</code> &nbsp;|&nbsp; <strong>Password:</strong> <code>Staff1011</code></div>
+                    <div><strong>Staff ID:</strong> <code>STF102</code> &nbsp;|&nbsp; <strong>Password:</strong> <code>Staff1022</code></div>
+                {% elif role == 'principal' %}
+                    <div><strong>Username:</strong> <code>principal01</code> &nbsp;|&nbsp; <strong>Password:</strong> <code>Principal1234</code></div>
+                {% else %}
+                    <div><strong>Username:</strong> <code>admin01</code> &nbsp;|&nbsp; <strong>Password:</strong> <code>Admin1234</code></div>
+                {% endif %}
+                <div class="text-muted mt-2">
+                    Want to log in with your own ID? Sign in as <strong>Admin</strong> (<code>admin01</code>) to create your Student or Staff account.
+                </div>
+            </div>
+        </div>
     </div>
 </div>
 {% endblock %}
