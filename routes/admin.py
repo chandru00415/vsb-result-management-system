@@ -6,7 +6,6 @@ password resets/unlocks, and soft deactivation.
 
 import csv
 import io
-import sqlite3
 from flask import (
     Blueprint,
     Response,
@@ -18,7 +17,7 @@ from flask import (
 )
 from werkzeug.security import generate_password_hash
 from auth import role_required, validate_password_strength
-from db import get_db
+from db import DBIntegrityError, get_db
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -137,7 +136,7 @@ def create_student():
         )
         db.commit()
         flash(f"Student {name} ({register_no}) created with temporary password '{temp_pwd}'.", "success")
-    except sqlite3.IntegrityError as exc:
+    except DBIntegrityError as exc:
         db.rollback()
         flash(f"Could not create student (duplicate Register No or Email): {exc}", "danger")
 
@@ -223,7 +222,7 @@ def bulk_upload_students():
             )
             db.commit()
             created_count += 1
-        except (ValueError, sqlite3.IntegrityError) as exc:
+        except (ValueError, DBIntegrityError) as exc:
             db.rollback()
             errors.append(f"Row {idx} ({reg_no}): {exc}")
 
@@ -277,7 +276,7 @@ def create_staff():
         )
         db.commit()
         flash(f"Staff {name} ({staff_id}) created with temporary password '{temp_pwd}'.", "success")
-    except sqlite3.IntegrityError as exc:
+    except DBIntegrityError as exc:
         db.rollback()
         flash(f"Could not create staff (duplicate Staff ID or Email): {exc}", "danger")
 
@@ -306,7 +305,7 @@ def assign_staff_subject():
         )
         db.commit()
         flash("Subject assigned to staff successfully.", "success")
-    except sqlite3.IntegrityError:
+    except DBIntegrityError:
         db.rollback()
         flash("This staff member is already assigned to that subject and class.", "warning")
 
@@ -337,7 +336,7 @@ def create_subject():
         )
         db.commit()
         flash(f"Subject {code} - {name} added.", "success")
-    except (ValueError, sqlite3.IntegrityError) as exc:
+    except (ValueError, DBIntegrityError) as exc:
         db.rollback()
         flash(f"Could not add subject: {exc}", "danger")
 
@@ -367,7 +366,7 @@ def create_exam():
         )
         db.commit()
         flash(f"Exam '{name}' created.", "success")
-    except (ValueError, sqlite3.IntegrityError) as exc:
+    except (ValueError, DBIntegrityError) as exc:
         db.rollback()
         flash(f"Could not create exam: {exc}", "danger")
 

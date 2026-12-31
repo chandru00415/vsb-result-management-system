@@ -15,7 +15,13 @@ class Config:
     # Secret key for session cookies (override with SECRET_KEY env var in production)
     SECRET_KEY = os.environ.get("SECRET_KEY", "vsb-karur-dev-secret-change-in-prod")
 
-    # SQLite database path (uses /tmp on Vercel serverless)
+    # PostgreSQL connection URL (set on Vercel via Neon/Supabase/Vercel Postgres)
+    _raw_db_url = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
+    if _raw_db_url and _raw_db_url.startswith("postgres://"):
+        _raw_db_url = _raw_db_url.replace("postgres://", "postgresql://", 1)
+    DATABASE_URL = _raw_db_url
+
+    # SQLite database path (used locally or on PythonAnywhere when DATABASE_URL is unset)
     DATABASE_PATH = os.environ.get("DATABASE_PATH", os.path.join(WRITABLE_DIR, "vsb_results.db"))
 
     # Private folder for answer sheet images (never inside static/)

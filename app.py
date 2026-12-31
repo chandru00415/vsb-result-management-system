@@ -38,9 +38,10 @@ def create_app(test_config=None):
     app.teardown_appcontext(close_db)
     app.before_request(check_session_timeout)
 
-    # Initialize SQLite schema and seed fake sample data on first run
-    init_db(app.config["DATABASE_PATH"])
-    seed_sample_data(app.config["DATABASE_PATH"])
+    # Initialize schema and seed fake sample data on first run
+    db_target = app.config.get("DATABASE_URL") or app.config["DATABASE_PATH"]
+    init_db(db_target)
+    seed_sample_data(db_target)
 
     @app.route("/")
     def index():

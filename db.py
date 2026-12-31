@@ -1,11 +1,85 @@
 """
-SQLite database initialization, schema triggers, and fake sample data seeder
+Database initialization, schema triggers, and fake sample data seeder
 for V.S.B. Engineering College, Karur - Student Result Management System.
+
+Supports both SQLite (local/PythonAnywhere) and PostgreSQL (Vercel + Neon/Supabase)
+via DATABASE_URL.
 """
 
 import sqlite3
 from flask import current_app, g
 from werkzeug.security import generate_password_hash
+
+try:
+    import psycopg2
+    import psycopg2.extras
+    DBIntegrityError = (sqlite3.IntegrityError, psycopg2.IntegrityError)
+except ImportError:
+    psycopg2 = None
+    DBIntegrityError = (sqlite3.IntegrityError,)
+
+
+def _is_postgres_target(db_target):
+    return bool(db_target and str(db_target).startswith(("postgresql://", "postgres://")))
+
+
+def _translate_sql_to_postgres(sql):
+    """Convert SQLite '?' placeholders to PostgreSQL '%s' placeholders."""
+    return sql.replace("?", "%s")
+
+
+class _PostgresCursorWrapper:
+    """Wrap psycopg2 DictCursor so lastrowid works like sqlite3.Cursor."""
+
+    def __init__(self, cursor, lastrowid=None):
+        self._cursor = cursor
+        self.lastrowid = lastrowid
+
+    def fetchone(self):
+        return self._cursor.fetchone()
+
+    def fetchall(self):
+        return self._cursor.fetchall()
+
+    def __getattr__(self, name):
+        return getattr(self._cursor, name)
+
+
+class PostgresConnectionWrapper:
+    """
+    Lightweight wrapper around psycopg2 connection so existing SQLite-style
+    db.execute(sql, params) calls and row['col'] / row[0] work unchanged.
+    """
+
+    def __init__(self, dsn):
+        self._conn = psycopg2.connect(dsn)
+
+    def execute(self, sql, params=()):
+        pg_sql = _translate_sql_to_postgres(sql).strip()
+        is_insert = pg_sql.upper().startswith("INSERT") and "RETURNING" not in pg_sql.upper()
+        if is_insert:
+            pg_sql = pg_sql.rstrip(";") + " RETURNING id"
+
+        cur = self._conn.cursor(cursor_factory=psycopg2.extras.DictCursor)
+        cur.execute(pg_sql, params)
+        lastrowid = None
+        if is_insert:
+            row = cur.fetchone()
+            lastrowid = row["id"] if row else None
+        return _PostgresCursorWrapper(cur, lastrowid=lastrowid)
+
+    def executescript(self, script):
+        cur = self._conn.cursor()
+        cur.execute(script)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        self._conn.close()
 
 
 SCHEMA_SQL = """
@@ -92,6 +166,7 @@ CREATE TABLE IF NOT EXISTS marks (
     is_absent         INTEGER NOT NULL DEFAULT 0 CHECK (is_absent IN (0, 1)),
     marks_obtained    INTEGER CHECK (marks_obtained >= 0),
     answer_sheet_file TEXT,                   -- Stored in private_uploads/
+    answer_sheet_data BLOB,                   -- Fallback binary storage for serverless DB
     status            TEXT NOT NULL DEFAULT 'draft'
                       CHECK (status IN ('draft', 'submitted', 'approved', 'rejected', 'published')),
     reject_reason     TEXT,
@@ -230,50 +305,233 @@ END;
 """
 
 
-def get_connection(db_path):
-    """Open a SQLite connection with foreign keys enabled and Row factory."""
-    conn = sqlite3.connect(db_path)
+PG_SCHEMA_SQL = """
+CREATE TABLE IF NOT EXISTS users (
+    id                   SERIAL PRIMARY KEY,
+    username             TEXT UNIQUE NOT NULL,
+    role                 TEXT NOT NULL CHECK (role IN ('admin', 'staff', 'principal', 'student')),
+    name                 TEXT NOT NULL,
+    email                TEXT UNIQUE NOT NULL,
+    password_hash        TEXT NOT NULL,
+    must_change_password INTEGER NOT NULL DEFAULT 1,
+    failed_attempts      INTEGER NOT NULL DEFAULT 0,
+    is_locked            INTEGER NOT NULL DEFAULT 0,
+    is_active            INTEGER NOT NULL DEFAULT 1,
+    created_at           TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS classes (
+    id         SERIAL PRIMARY KEY,
+    department TEXT NOT NULL,
+    year       INTEGER NOT NULL CHECK (year BETWEEN 1 AND 4),
+    section    TEXT NOT NULL DEFAULT 'A',
+    is_active  INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (department, year, section)
+);
+
+CREATE TABLE IF NOT EXISTS students (
+    id              SERIAL PRIMARY KEY,
+    user_id         INTEGER UNIQUE NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    class_id        INTEGER NOT NULL REFERENCES classes(id) ON DELETE RESTRICT,
+    register_no     TEXT UNIQUE NOT NULL,
+    dob             TEXT NOT NULL,
+    parent_whatsapp TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS subjects (
+    id         SERIAL PRIMARY KEY,
+    code       TEXT UNIQUE NOT NULL,
+    name       TEXT NOT NULL,
+    max_marks  INTEGER NOT NULL DEFAULT 100 CHECK (max_marks > 0),
+    pass_marks INTEGER NOT NULL DEFAULT 45 CHECK (pass_marks >= 0),
+    semester   INTEGER NOT NULL DEFAULT 5,
+    is_active  INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS staff_subjects (
+    id            SERIAL PRIMARY KEY,
+    staff_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    subject_id    INTEGER NOT NULL REFERENCES subjects(id) ON DELETE RESTRICT,
+    class_id      INTEGER NOT NULL REFERENCES classes(id) ON DELETE RESTRICT,
+    UNIQUE (staff_user_id, subject_id, class_id)
+);
+
+CREATE TABLE IF NOT EXISTS exams (
+    id            SERIAL PRIMARY KEY,
+    name          TEXT NOT NULL,
+    exam_type     TEXT NOT NULL DEFAULT 'Semester'
+                  CHECK (exam_type IN ('Internal 1', 'Internal 2', 'Semester', 'Arrear')),
+    semester      INTEGER NOT NULL,
+    academic_year TEXT NOT NULL,
+    is_active     INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (name, semester, academic_year)
+);
+
+CREATE TABLE IF NOT EXISTS marks (
+    id                SERIAL PRIMARY KEY,
+    student_id        INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
+    subject_id        INTEGER NOT NULL REFERENCES subjects(id) ON DELETE RESTRICT,
+    exam_id           INTEGER NOT NULL REFERENCES exams(id) ON DELETE RESTRICT,
+    is_absent         INTEGER NOT NULL DEFAULT 0 CHECK (is_absent IN (0, 1)),
+    marks_obtained    INTEGER CHECK (marks_obtained >= 0),
+    answer_sheet_file TEXT,
+    answer_sheet_data BYTEA,
+    status            TEXT NOT NULL DEFAULT 'draft'
+                      CHECK (status IN ('draft', 'submitted', 'approved', 'rejected', 'published')),
+    reject_reason     TEXT,
+    entered_by        INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    entered_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at        TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    UNIQUE (student_id, subject_id, exam_id)
+);
+
+CREATE TABLE IF NOT EXISTS mark_audit_logs (
+    id         SERIAL PRIMARY KEY,
+    mark_id    INTEGER NOT NULL REFERENCES marks(id) ON DELETE RESTRICT,
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
+    subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE RESTRICT,
+    exam_id    INTEGER NOT NULL REFERENCES exams(id) ON DELETE RESTRICT,
+    old_marks  INTEGER,
+    new_marks  INTEGER,
+    old_status TEXT,
+    new_status TEXT NOT NULL,
+    remarks    TEXT,
+    changed_by INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    action     TEXT NOT NULL CHECK (action IN ('create', 'update', 'submit', 'approve', 'reject', 'publish')),
+    changed_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS staff_activity_logs (
+    id            SERIAL PRIMARY KEY,
+    staff_user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE RESTRICT,
+    event_type    TEXT NOT NULL CHECK (event_type IN ('login', 'logout', 'mark_entry')),
+    details       TEXT,
+    timestamp     TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS notification_logs (
+    id         SERIAL PRIMARY KEY,
+    student_id INTEGER NOT NULL REFERENCES students(id) ON DELETE RESTRICT,
+    exam_id    INTEGER NOT NULL REFERENCES exams(id) ON DELETE RESTRICT,
+    channel    TEXT NOT NULL CHECK (channel IN ('sms', 'whatsapp')),
+    recipient  TEXT NOT NULL,
+    message    TEXT NOT NULL,
+    mode       TEXT NOT NULL DEFAULT 'demo' CHECK (mode IN ('demo', 'live')),
+    status     TEXT NOT NULL DEFAULT 'logged',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE OR REPLACE FUNCTION fn_validate_marks() RETURNS TRIGGER AS $$
+DECLARE
+    sub_max INTEGER;
+BEGIN
+    IF NEW.is_absent = 0 THEN
+        IF NEW.marks_obtained IS NULL THEN
+            RAISE EXCEPTION 'Marks are required when student is not absent';
+        END IF;
+        SELECT max_marks INTO sub_max FROM subjects WHERE id = NEW.subject_id;
+        IF NEW.marks_obtained > sub_max THEN
+            RAISE EXCEPTION 'Marks cannot exceed subject max_marks';
+        END IF;
+        IF NEW.status IN ('submitted', 'approved', 'published')
+           AND (NEW.answer_sheet_file IS NULL OR TRIM(NEW.answer_sheet_file) = '') THEN
+            RAISE EXCEPTION 'Answer sheet photo is required before submission';
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS validate_marks_insert ON marks;
+CREATE TRIGGER validate_marks_insert BEFORE INSERT ON marks FOR EACH ROW EXECUTE FUNCTION fn_validate_marks();
+
+DROP TRIGGER IF EXISTS validate_marks_update ON marks;
+CREATE TRIGGER validate_marks_update BEFORE UPDATE ON marks FOR EACH ROW EXECUTE FUNCTION fn_validate_marks();
+
+CREATE OR REPLACE FUNCTION fn_validate_student_username() RETURNS TRIGGER AS $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM users WHERE id = NEW.user_id AND username = NEW.register_no AND role = 'student'
+    ) THEN
+        RAISE EXCEPTION 'Student username must match register_no and have role student';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS validate_student_username_insert ON students;
+CREATE TRIGGER validate_student_username_insert BEFORE INSERT ON students FOR EACH ROW EXECUTE FUNCTION fn_validate_student_username();
+
+DROP TRIGGER IF EXISTS validate_student_username_update ON students;
+CREATE TRIGGER validate_student_username_update BEFORE UPDATE OF user_id, register_no ON students FOR EACH ROW EXECUTE FUNCTION fn_validate_student_username();
+
+CREATE OR REPLACE FUNCTION fn_block_audit_mutation() RETURNS TRIGGER AS $$
+BEGIN
+    RAISE EXCEPTION 'Audit logs are immutable and cannot be updated or deleted';
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS block_audit_update ON mark_audit_logs;
+CREATE TRIGGER block_audit_update BEFORE UPDATE ON mark_audit_logs FOR EACH ROW EXECUTE FUNCTION fn_block_audit_mutation();
+
+DROP TRIGGER IF EXISTS block_audit_delete ON mark_audit_logs;
+CREATE TRIGGER block_audit_delete BEFORE DELETE ON mark_audit_logs FOR EACH ROW EXECUTE FUNCTION fn_block_audit_mutation();
+"""
+
+
+def get_connection(db_target):
+    """Open a SQLite or PostgreSQL connection depending on db_target."""
+    if _is_postgres_target(db_target):
+        if psycopg2 is None:
+            raise RuntimeError("psycopg2-binary is required for PostgreSQL connections.")
+        return PostgresConnectionWrapper(db_target)
+
+    conn = sqlite3.connect(db_target)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON;")
     return conn
 
 
 def get_db():
-    """Get or create a per-request SQLite connection stored on Flask's g."""
+    """Get or create a per-request database connection stored on Flask's g."""
     if "db" not in g:
-        g.db = get_connection(current_app.config["DATABASE_PATH"])
+        db_target = current_app.config.get("DATABASE_URL") or current_app.config["DATABASE_PATH"]
+        g.db = get_connection(db_target)
     return g.db
 
 
 def close_db(e=None):
-    """Close the per-request SQLite connection at the end of a request."""
+    """Close the per-request database connection at the end of a request."""
     db = g.pop("db", None)
     if db is not None:
         db.close()
 
 
-def init_db(db_path):
+def init_db(db_target):
     """Create all tables and triggers if they do not exist."""
-    conn = get_connection(db_path)
+    conn = get_connection(db_target)
     try:
-        conn.executescript(SCHEMA_SQL)
+        if _is_postgres_target(db_target):
+            conn.executescript(PG_SCHEMA_SQL)
+        else:
+            conn.executescript(SCHEMA_SQL)
         conn.commit()
     finally:
         conn.close()
 
 
-def seed_sample_data(db_path):
+def seed_sample_data(db_target):
     """
     Populate fake sample data for V.S.B. Engineering College, Karur.
     Safe to call multiple times: skips seeding if users already exist.
     """
-    conn = get_connection(db_path)
+    conn = get_connection(db_target)
     try:
         existing_users = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
         if existing_users > 0:
             return
 
-        # 1. Seed Classes (3rd Year across VSB departments, plus sample 2nd/4th year CSE)
+        # 1. Seed Classes (3rd Year across VSB departments)
         departments = [
             "CSE", "IT", "ECE", "AI&ML", "AI&DS", "CCE",
             "Civil", "Chemical", "Mechanical", "Biotech", "Biomedical",
@@ -288,7 +546,7 @@ def seed_sample_data(db_path):
             "SELECT id FROM classes WHERE department = 'CSE' AND year = 3 AND section = 'A'"
         ).fetchone()["id"]
 
-        # 2. Seed Admin & Principal (must_change_password=0 for immediate demo access)
+        # 2. Seed Admin & Principal
         conn.execute(
             """
             INSERT INTO users (username, role, name, email, password_hash, must_change_password)
@@ -403,8 +661,8 @@ def seed_sample_data(db_path):
             (stu6_id, "CS3504", 0, 84, "STF102"),
             (stu6_id, "CS3505", 0, 95, "STF102"),
             (stu3_id, "CS3501", 0, 74, "STF101"),
-            (stu3_id, "CS3502", 0, 39, "STF101"),   # Below 45 -> U
-            (stu3_id, "CS3503", 1, None, "STF101"), # Absent -> AB
+            (stu3_id, "CS3502", 0, 39, "STF101"),
+            (stu3_id, "CS3503", 1, None, "STF101"),
             (stu3_id, "CS3504", 0, 62, "STF102"),
             (stu3_id, "CS3505", 0, 58, "STF102"),
         ]

@@ -4,8 +4,8 @@ Handles assigned-subject mark entry, absent (AB) marking, private answer sheet
 uploads (JPG/PNG, max 2 MB), audit logging, and staff mark-entry activity logs.
 """
 
+import io
 import os
-import sqlite3
 import uuid
 from flask import (
     Blueprint,
@@ -15,12 +15,13 @@ from flask import (
     redirect,
     render_template,
     request,
+    send_file,
     send_from_directory,
     session,
     url_for,
 )
 from auth import log_staff_activity, login_required, role_required
-from db import get_db
+from db import DBIntegrityError, get_db
 
 staff_bp = Blueprint("staff", __name__, url_prefix="/staff")
 
@@ -33,27 +34,26 @@ def _allowed_image(filename):
 
 
 def _save_answer_sheet(file_storage):
-    """Validate and save an answer sheet photo to PRIVATE_UPLOAD_FOLDER."""
+    """Validate and save an answer sheet photo to PRIVATE_UPLOAD_FOLDER and return bytes."""
     if not file_storage or not file_storage.filename:
-        return None, None
+        return None, None, None
 
     if not _allowed_image(file_storage.filename):
-        return None, "Only JPG and PNG images are allowed for answer sheets."
+        return None, None, "Only JPG and PNG images are allowed for answer sheets."
 
-    # Check actual byte size (<= 2 MB)
-    file_storage.stream.seek(0, os.SEEK_END)
-    size = file_storage.stream.tell()
-    file_storage.stream.seek(0)
+    raw_bytes = file_storage.read()
+    size = len(raw_bytes)
     if size > current_app.config["MAX_CONTENT_LENGTH"]:
-        return None, "Answer sheet image must be 2 MB or smaller."
+        return None, None, "Answer sheet image must be 2 MB or smaller."
     if size == 0:
-        return None, "Uploaded image file is empty."
+        return None, None, "Uploaded image file is empty."
 
     ext = file_storage.filename.rsplit(".", 1)[1].lower()
     unique_name = f"{uuid.uuid4().hex}.{ext}"
     dest = os.path.join(current_app.config["PRIVATE_UPLOAD_FOLDER"], unique_name)
-    file_storage.save(dest)
-    return unique_name, None
+    with open(dest, "wb") as f:
+        f.write(raw_bytes)
+    return unique_name, raw_bytes, None
 
 
 def _insert_audit_log(db, mark_id, student_id, subject_id, exam_id, old_marks, new_marks, old_status, new_status, changed_by, action, remarks=None):
@@ -185,14 +185,16 @@ def enter_marks(exam_id, subject_id, class_id):
 
         # Handle optional/required answer sheet upload
         uploaded_file = request.files.get("answer_sheet")
-        new_filename, upload_err = _save_answer_sheet(uploaded_file)
+        new_filename, new_bytes, upload_err = _save_answer_sheet(uploaded_file)
         if upload_err:
             flash(upload_err, "danger")
             return redirect(url_for("staff.enter_marks", exam_id=exam_id, subject_id=subject_id, class_id=class_id))
 
         final_filename = new_filename or (existing["answer_sheet_file"] if existing else None)
+        final_bytes = new_bytes if new_bytes is not None else (existing["answer_sheet_data"] if existing else None)
         if is_absent:
             final_filename = None
+            final_bytes = None
 
         target_status = "submitted" if action_type == "submit" else "draft"
 
@@ -205,10 +207,10 @@ def enter_marks(exam_id, subject_id, class_id):
                 cur = db.execute(
                     """
                     INSERT INTO marks
-                        (student_id, subject_id, exam_id, is_absent, marks_obtained, answer_sheet_file, status, entered_by)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                        (student_id, subject_id, exam_id, is_absent, marks_obtained, answer_sheet_file, answer_sheet_data, status, entered_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (student_id, subject_id, exam_id, is_absent, marks_val, final_filename, target_status, staff_id),
+                    (student_id, subject_id, exam_id, is_absent, marks_val, final_filename, final_bytes, target_status, staff_id),
                 )
                 mark_id = cur.lastrowid
                 _insert_audit_log(
@@ -229,11 +231,11 @@ def enter_marks(exam_id, subject_id, class_id):
                 db.execute(
                     """
                     UPDATE marks
-                    SET is_absent = ?, marks_obtained = ?, answer_sheet_file = ?,
+                    SET is_absent = ?, marks_obtained = ?, answer_sheet_file = ?, answer_sheet_data = ?,
                         status = ?, reject_reason = NULL, entered_by = ?, updated_at = CURRENT_TIMESTAMP
                     WHERE id = ?
                     """,
-                    (is_absent, marks_val, final_filename, target_status, staff_id, existing["id"]),
+                    (is_absent, marks_val, final_filename, final_bytes, target_status, staff_id, existing["id"]),
                 )
                 if old_marks != marks_val or existing["is_absent"] != is_absent or new_filename:
                     _insert_audit_log(
@@ -256,7 +258,7 @@ def enter_marks(exam_id, subject_id, class_id):
                 f"{assignment['code']} | {student['register_no']} | {'AB' if is_absent else marks_val} ({target_status})",
             )
             flash(f"Saved {student['register_no']} ({'AB' if is_absent else marks_val}) as {target_status}.", "success")
-        except sqlite3.IntegrityError as exc:
+        except DBIntegrityError as exc:
             db.rollback()
             flash(f"Database validation error: {exc}", "danger")
 
@@ -302,7 +304,7 @@ def view_answer_sheet(mark_id):
     db = get_db()
     mark = db.execute(
         """
-        SELECT m.answer_sheet_file, m.subject_id, s.class_id
+        SELECT m.answer_sheet_file, m.answer_sheet_data, m.subject_id, s.class_id
         FROM marks m
         JOIN students s ON s.id = m.student_id
         WHERE m.id = ?
@@ -324,4 +326,13 @@ def view_answer_sheet(mark_id):
         if not assigned:
             abort(403)
 
-    return send_from_directory(current_app.config["PRIVATE_UPLOAD_FOLDER"], mark["answer_sheet_file"])
+    file_path = os.path.join(current_app.config["PRIVATE_UPLOAD_FOLDER"], mark["answer_sheet_file"])
+    if os.path.exists(file_path):
+        return send_from_directory(current_app.config["PRIVATE_UPLOAD_FOLDER"], mark["answer_sheet_file"])
+
+    if mark["answer_sheet_data"]:
+        ext = mark["answer_sheet_file"].rsplit(".", 1)[-1].lower()
+        mime = "image/png" if ext == "png" else "image/jpeg"
+        return send_file(io.BytesIO(bytes(mark["answer_sheet_data"])), mimetype=mime)
+
+    abort(404)
