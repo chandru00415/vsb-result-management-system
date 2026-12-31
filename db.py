@@ -391,6 +391,44 @@ def seed_sample_data(db_path):
                 (user_id, cse_class_id, reg_no, dob, whatsapp),
             )
 
+        # 8. Seed sample published marks for 922524104006 (All PASS) and 922524104003 (with U & AB)
+        exam_id = conn.execute("SELECT id FROM exams LIMIT 1").fetchone()["id"]
+        stu6_id = conn.execute("SELECT id FROM students WHERE register_no = '922524104006'").fetchone()["id"]
+        stu3_id = conn.execute("SELECT id FROM students WHERE register_no = '922524104003'").fetchone()["id"]
+
+        sample_marks = [
+            (stu6_id, "CS3501", 0, 92, "STF101"),
+            (stu6_id, "CS3502", 0, 86, "STF101"),
+            (stu6_id, "CS3503", 0, 79, "STF101"),
+            (stu6_id, "CS3504", 0, 84, "STF102"),
+            (stu6_id, "CS3505", 0, 95, "STF102"),
+            (stu3_id, "CS3501", 0, 74, "STF101"),
+            (stu3_id, "CS3502", 0, 39, "STF101"),   # Below 45 -> U
+            (stu3_id, "CS3503", 1, None, "STF101"), # Absent -> AB
+            (stu3_id, "CS3504", 0, 62, "STF102"),
+            (stu3_id, "CS3505", 0, 58, "STF102"),
+        ]
+        for s_id, sub_code, is_abs, score, stf_code in sample_marks:
+            sub_id = subject_ids[sub_code]
+            stf_uid = staff_ids[stf_code]
+            sheet_name = None if is_abs else "sample_sheet_demo.png"
+            cur_m = conn.execute(
+                """
+                INSERT INTO marks
+                    (student_id, subject_id, exam_id, is_absent, marks_obtained, answer_sheet_file, status, entered_by)
+                VALUES (?, ?, ?, ?, ?, ?, 'published', ?)
+                """,
+                (s_id, sub_id, exam_id, is_abs, score, sheet_name, stf_uid),
+            )
+            conn.execute(
+                """
+                INSERT INTO mark_audit_logs
+                    (mark_id, student_id, subject_id, exam_id, old_marks, new_marks, old_status, new_status, remarks, changed_by, action)
+                VALUES (?, ?, ?, ?, NULL, ?, NULL, 'published', 'Seeded sample published result', ?, 'publish')
+                """,
+                (cur_m.lastrowid, s_id, sub_id, exam_id, score, stf_uid),
+            )
+
         conn.commit()
     finally:
         conn.close()
